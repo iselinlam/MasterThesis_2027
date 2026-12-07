@@ -57,12 +57,12 @@ outgroups <- getMRCA(tree, c("Upyg", "Eluc"))
 tree$tip.label <- species_names$common_name[match(tree$tip.label, species_names$spc)]
 
 p_tree <- ggtree(tree, branch.length = "none") +
-  geom_hilight(node = salmonids, fill = "grey85", alpha = 0.5, extendto = 18.5) +
+  geom_hilight(node = salmonids, fill = "grey85", alpha = 0.5, extendto = 10) +
   geom_tiplab(fontface = "bold", size = 4) +
   geom_point2(aes(subset = node == salmonids),
               shape = 23, size = 3, fill = "black",
               position = position_nudge(x = -0.5)) +
-  xlim(0, 21)   # replaces hexpand()
+  xlim(0, 11)   # replaces hexpand()
 
 bar_data <- results |>
   left_join(species_names |> select(spc, common_name), by = "spc")
@@ -191,12 +191,12 @@ outgroups <- getMRCA(tree, c("Upyg", "Eluc"))
 tree$tip.label <- species_names$common_name[match(tree$tip.label, species_names$spc)]
 
 p_tree <- ggtree(tree, branch.length = "none") +
-  geom_hilight(node = salmonids, fill = "grey85", alpha = 0.5, extendto = 18.5) +
+  geom_hilight(node = salmonids, fill = "grey85", alpha = 0.5, extendto = 10) +
   geom_tiplab(fontface = "bold", size = 4) +
   geom_point2(aes(subset = node == salmonids),
               shape = 23, size = 3, fill = "black",
               position = position_nudge(x = -0.5)) +
-  xlim(0, 21)   # replaces hexpand()
+  xlim(0, 11)   # replaces hexpand()
 
 bar_data <- hic_results_plot |>
   left_join(species_names |> select(spc, common_name), by = "spc")
@@ -249,3 +249,4 @@ fig <- wrap_elements(full = aplot::as.patchwork(combined_bins)) /
 fig
 
 ggsave("distribution/fig3_2_ab_compartments.pdf", fig, width = 14, height = 10)
+
