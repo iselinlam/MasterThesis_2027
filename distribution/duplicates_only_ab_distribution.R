@@ -2,8 +2,8 @@ library(tidyverse)
 library(dplyr)
 library(patchwork)
 
-spc_levels    <- c("Tthy", "Salp", "Ssal", "Omyk")
-tissue_levels <- c("liver", "brain", "gill")
+spc_levels    <- c("Salp", "Omyk", "Ssal",  "Tthy")
+tissue_levels <- c("brain", "liver", "gill")
 
 species_names <- tribble(
   ~spc, ~common_name, ~scientific, 
@@ -17,31 +17,32 @@ species_names <- tribble(
 
 combos <- expand_grid(spc = spc_levels, tissue = tissue_levels)
 
-files_list <- list()
-
-# only keeping ss4r only genes with 2 copies per spc
-for (i in seq_len(nrow(combos))) {
-  spc_i <- combos$spc[i]
-  tissue_i <-combos$tissue[i]
-  file <- file.path("all_duplicates_with_compartments", paste0(spc_i, "_genes_wTSS_compartment_", tissue_i,".tsv"))
-  
-  if (!file.exists(file)) {
-    message(spc_i, " - ", tissue_i, ": file not found, skipping")
-    next
-  }
-  ss4ronly <- read_tsv(file[1], show_col_types = F) |> 
-    mutate(spc = spc_i, tissue = tissue_i) |> 
-    filter(Type == "SS4Ronly", compartment %in% c("A", "B")) |> 
-    add_count(Orthogroup, name = "n_copies") |>
-    filter(n_copies == 2) |>
-    select(-n_copies, -seqname, -BeforeSS4R, -AfterSS4R, -Outgroup, -Tip, -tss_start, -tss_end)
-  
-  files_list[[paste(spc_i, tissue_i, sep = "_")]] <- ss4ronly
-}
-all_genes <- bind_rows(
-  map(files_list, ~mutate(.x, chrom = as.character(chrom))))
-
-write_tsv(all_genes, "distribution/all_genes_SS4R.tsv")
+# files_list <- list()
+# 
+# # only keeping ss4r only genes with 2 copies per spc
+# for (i in seq_len(nrow(combos))) {
+#   spc_i <- combos$spc[i]
+#   tissue_i <-combos$tissue[i]
+#   file <- file.path("all_duplicates_with_compartments", paste0(spc_i, "_genes_wTSS_compartment_", tissue_i,".tsv"))
+#   
+#   if (!file.exists(file)) {
+#     message(spc_i, " - ", tissue_i, ": file not found, skipping")
+#     next
+#   }
+#   ss4ronly <- read_tsv(file[1], show_col_types = F) |> 
+#     mutate(spc = spc_i, tissue = tissue_i) |> 
+#     filter(Type == "SS4Ronly", compartment %in% c("A", "B")) |> 
+#     add_count(Orthogroup, name = "n_copies") |>
+#     filter(n_copies == 2) |>
+#     select(-n_copies, -seqname, -BeforeSS4R, -AfterSS4R, -Outgroup, -Tip, -tss_start, -tss_end)
+#   
+#   files_list[[paste(spc_i, tissue_i, sep = "_")]] <- ss4ronly
+# }
+# all_genes <- bind_rows(
+#   map(files_list, ~mutate(.x, chrom = as.character(chrom))))
+# 
+# write_tsv(all_genes, "distribution/all_genes_SS4R.tsv")
+all_genes <- read_tsv("distribution/all_genes_SS4R.tsv")
 
 species_per_tissue <- all_genes |> 
   distinct(tissue, spc) |> 
@@ -72,16 +73,24 @@ ss4r_count <- ss4ronly_genes |>
     )
   )
 
-ss4r_ab_distribution <- ss4r_count |> 
-  group_by(spc, tissue) |> 
-  count(pair_state) |> 
-  mutate(pct = round( n /sum(n), 3), spc = spc, tissue = tissue) |>
-  select(-n) |> 
+ss4r_ab_distribution <- ss4r_count |>
+  count(spc, tissue, pair_state) |>
+  group_by(spc, tissue) |>
+  mutate(
+    n_pairs = sum(n),
+    pct     = round(n / n_pairs, 3)
+  ) |>
+  ungroup() |>
+  select(-n) |>
   pivot_wider(
-    names_from = pair_state, 
-    values_from = pct, 
+    names_from   = pair_state,
+    values_from  = pct,
     names_prefix = "obs_"
   )
+
+total_pairs <- ss4r_ab_distribution |> 
+  group_by(spc, tissue) |> 
+  summarise(total = sum(n_pairs), .groups = "drop")
   
 ab_genomewide <- read_tsv("distribution/ab_fractions_genes_genomewide.tsv") |> 
   filter(spc %in% spc_levels) 
@@ -91,7 +100,6 @@ ab_duplicates_distribution <- ab_genomewide |>
     ss4r_ab_distribution, 
     by = c("spc", "tissue")
 )
-
 
 plot_data <- ab_duplicates_distribution |>
   select(spc, tissue, matches("^(exp|obs)_(AA|AB|BB)$")) |>
@@ -113,8 +121,8 @@ plot_data_for_figures <- plot_data |>
   filter(!(spc == "Tthy" & tissue == "gill")) |> 
   left_join(
     species_names |> select(spc, common_name), 
-    by = "spc"
-  )
+    by = "spc") |> 
+  left_join(total_pairs, by = c("spc", "tissue"))
 
 plots_by_spc <- split(
   plot_data_for_figures,
@@ -127,13 +135,15 @@ plots_by_spc <- split(
         source = factor(source,
                         levels = c("Observed", "Expected"),
                         labels = c("Obs", "Exp")),
-        tissue = factor(tissue, levels = c("brain", "gill", "liver"))
+        tissue = factor(tissue, levels = c("brain", "liver", "gill")),
+        tissue_lab = paste0(tissue, "\n(n = ", scales::comma(total), ")"),
+        tissue_lab = forcats::fct_reorder(tissue_lab, as.integer(tissue))
       )
     
     ggplot(dat, aes(x = source, y = proportion, fill = class)) +
       geom_col(
         width = 0.78,
-        colour = "black",
+        colour = "white",
         linewidth = 0.3,
         position = position_stack(reverse = TRUE)
       ) +
@@ -144,7 +154,7 @@ plots_by_spc <- split(
         fontface = "bold",
         size = 4
       ) +
-      facet_grid(. ~ tissue, scales = "free_x", space = "free_x") +
+      facet_grid(. ~ tissue_lab, scales = "free_x", space = "free_x") +
       scale_fill_manual(
         values = c(AA = "#B52A00", AB = "#7656A6", BB = "#2F6F9F"),
         name = "Pair type"
@@ -155,7 +165,7 @@ plots_by_spc <- split(
         expand = expansion(mult = c(0, 0.03))
       ) +
       labs(
-        title = paste0(unique(dat$spc), " - ", unique(dat$common_name)),
+        title = unique(dat$common_name),
         x = NULL,
         y = "Fraction of gene pairs (%)"
       ) +
@@ -186,7 +196,7 @@ combined <- wrap_plots(plots_by_spc, ncol = 2) +
     legend.position = "bottom",
     plot.tag = element_text(face = "bold", size = 18)
   )
-
+combined
 ggsave(
   filename = "distribution/all_species_duplicates_distribution.png",
   plot = combined,
