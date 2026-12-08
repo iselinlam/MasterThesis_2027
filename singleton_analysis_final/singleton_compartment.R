@@ -7,7 +7,7 @@ output_dir <- "singleton_analysis_final"
 
 species_list <- c("Salp", "Omyk", "Ssal", "Tthy", "Eluc", "Upyg")
 outgroup_all     <- c("Eluc", "Upyg")
-spc_levels    <- c("Salp", "Omyk", "Ssal", "Tthy")
+spc_levels    <- c("Salp", "Omyk", "Ssal", "Tthy", "Eluc", "Upyg")
 tissue_levels <- c("liver", "brain", "gill")
 panel_order <- c("brain", "liver", "gill")
 
@@ -57,7 +57,7 @@ for (i in seq_len(nrow(combos))) {
 singleton_combined <- bind_rows(
   map(files_list, ~mutate(.x, chrom = as.character(chrom))))
 
-write_tsv(singleton_combined, file.path(utput_dir, "singleton_combined.tsv"))
+write_tsv(singleton_combined, file.path(output_dir, "singleton_combined.tsv"))
 
 species_per_tissue <- singleton_combined |>
   distinct(tissue, spc) |>
@@ -80,11 +80,11 @@ singleton_1to1 |>
 walk(tissue_levels, function(t) {
   singleton_1to1 |>
     filter(tissue == t) |>
-    write_tsv(file.path("singleton_analysis",
+    write_tsv(file.path(output_dir,
                         paste0("singleton_1to1_", t, ".tsv")))
 })
 
-## Pairwise % identical compartment + heatmap
+# Pairwise % identical compartment + heatmap
 
 run_tissue_heatmap <- function(tissue) {
   
@@ -130,10 +130,9 @@ run_tissue_heatmap <- function(tissue) {
            tissue = tissue)
   
   write_tsv(pairwise_conservation,
-            file.path("singleton_analysis",
+            file.path(output_dir,
                       paste0("singleton_compartment_conservation_", tissue, ".tsv")))
   
-  # --- Heatmap ---
   heatmap_data <- pairwise_conservation |>
     select(species1, species2, pct_conserved, n_orthologs) |>
     bind_rows(
@@ -146,66 +145,67 @@ run_tissue_heatmap <- function(tissue) {
   p <- ggplot(heatmap_data, aes(x = species2, y = species1, fill = pct_conserved)) +
     geom_tile(color = "white", linewidth = 0.8) +
     geom_text(aes(label = sprintf("%.1f%%", pct_conserved)),
-              color = "black", size = 4.2, fontface = "bold", vjust = -0.3) +
+              color = "black", size = 5.2, fontface = "bold", vjust = -0.3) +
     geom_text(aes(label = paste0("n=", n_orthologs)),
-              color = "black", size = 2.8, alpha = 0.85, vjust = 1.6) +
+              color = "black", size = 3.5, alpha = 0.85, vjust = 1.6) +
     scale_fill_gradient2(low = "#4D8DC9", mid = "#DDDDDD", high = "#DD3300",
                          midpoint = 50, limits = c(0, 100), name = "% conserved") +
+    scale_x_discrete(labels = short_lab) +
+    scale_y_discrete(labels = short_lab) +
     labs(title = paste("Singleton ortholog A/B compartment conservation -", tissue),
          subtitle = "Pairwise % identical compartment call") +
-    theme_minimal(base_size = 13) +
-    theme(panel.grid = element_blank(), axis.title = element_blank())
+    theme_minimal(base_size = 16) +
+    theme(panel.grid = element_blank(), axis.title = element_blank(),
+          axis.text = element_text(size = 14, color = "black"))
   
-  ggsave(file.path("singleton_analysis",
-                   paste0("singleton_compartment_conservation_", tissue, ".png")),
-         p, width = 8, height = 6, dpi = 200)
+  ggsave(file.path(output_dir,
+                   paste0("singleton_compartment_conservation_", tissue, ".pdf")),
+         p, width = 8, height = 6, dpi = 200, bg = "white")
   
   list(data = pairwise_conservation, plot = p)
 }
 
-tissue_levels <- c("liver", "brain", "gill")
 results <- set_names(tissue_levels) |> map(run_tissue_heatmap)
 
-results$brain$plot   # view any tissue's plot
+write_tsv(map_df(results, "data"), file.path(output_dir, "singleton_compartment_conservation_all_tissues.tsv"))
 
 
-library(ape)
-
-outgroup_all <- c("Eluc", "Upyg")
-name_map <- setNames(species_names$common_name, species_names$spc)
+# Distance (1- fraction conserved)
 
 run_tissue_trees <- function(tissue, B = 1000) {
   
-  # --- 1. Distance matrix from pairwise % conservation ---
-  pw <- read_tsv(file.path("singleton_analysis",
+  pw <- read_tsv(file.path(output_dir,
                            paste0("singleton_compartment_conservation_", tissue, ".tsv")),
                  show_col_types = FALSE)
   
-  species_list <- sort(unique(c(pw$species1, pw$species2)))
-  n <- length(species_list)
-  dist_matrix <- matrix(0, n, n, dimnames = list(species_list, species_list))
+  sp_here <- intersect(species_order_all, unique(c(pw$species1, pw$species2)))
+  n <- length(sp_here)
+  dist_matrix <- matrix(0, n, n, dimnames = list(sp_here, sp_here))
   
   for (i in seq_len(nrow(pw))) {
     d <- 1 - pw$pct_conserved[i] / 100
     dist_matrix[pw$species1[i], pw$species2[i]] <- d
     dist_matrix[pw$species2[i], pw$species1[i]] <- d
   }
+  write_tsv(as_tibble(dist_matrix, rownames = "species"),
+            file.path(output_dir, paste0("compartment_dist_matrix_", tissue, ".tsv")))
   compartment_dist <- as.dist(dist_matrix)
   
-  # --- 2. UPGMA and NJ trees ---
   upgma_tree <- hclust(compartment_dist, method = "average")
   nj_tree    <- nj(compartment_dist)
   
   # Root on outgroups only if they are monophyletic in the NJ tree
-  outgroup    <- intersect(outgroup_all, species_list)
+  outgroup    <- intersect(outgroup_all, sp_here)
   use_rooting <- length(outgroup) == 2 && is.monophyletic(nj_tree, outgroup)
   message(tissue, ": outgroups monophyletic in NJ tree = ", use_rooting,
           " -> ", if (use_rooting) "rooting on outgroups" else "unrooted")
   
-  nj_final <- if (use_rooting) root(nj_tree, outgroup = outgroup, resolve.root = TRUE) else nj_tree
+  nj_final <- if (use_rooting) {
+    ape::root(nj_tree, outgroup = outgroup, resolve.root = TRUE) 
+    } else nj_tree
   
   # --- 3. Per-ortholog compartment matrix for bootstrapping ---
-  dat <- read_tsv(file.path("singleton_analysis",
+  dat <- read_tsv(file.path(output_dir,
                             paste0("singleton_1to1_", tissue, ".tsv")),
                   show_col_types = FALSE)
   compartment_wide <- dat |>
@@ -213,11 +213,10 @@ run_tissue_trees <- function(tissue, B = 1000) {
     distinct() |>
     pivot_wider(names_from = spc, values_from = compartment)
   
-  compartment_matrix <- t(as.matrix(compartment_wide[, species_list]))
+  compartment_matrix <- t(as.matrix(compartment_wide[, sp_here]))
   compartment_matrix <- compartment_matrix[, colSums(is.na(compartment_matrix)) == 0]
   cat(sprintf("%s: %d orthologs used for bootstrap\n", tissue, ncol(compartment_matrix)))
   
-  # --- 4. Bootstrap ---
   build_match_tree <- function(x) {
     sp <- rownames(x); ns <- length(sp)
     d <- matrix(0, ns, ns, dimnames = list(sp, sp))
@@ -225,7 +224,7 @@ run_tissue_trees <- function(tissue, B = 1000) {
       v <- 1 - mean(x[i, ] == x[j, ])
       d[i, j] <- v; d[j, i] <- v
     }
-    nj(as.dist(d))
+    ape::nj(as.dist(d))
   }
   
   set.seed(1)
@@ -234,7 +233,7 @@ run_tissue_trees <- function(tissue, B = 1000) {
   
   if (use_rooting) {
     boot_rooted <- lapply(boot_result$trees, function(t) {
-      tryCatch(root(t, outgroup = outgroup, resolve.root = TRUE),
+      tryCatch(ape::root(t, outgroup = outgroup, resolve.root = TRUE),
                error = function(e) NULL)
     })
     boot_rooted <- Filter(Negate(is.null), boot_rooted)
@@ -247,26 +246,24 @@ run_tissue_trees <- function(tissue, B = 1000) {
   }
   support[is.na(support)] <- 0
   
-  # --- 5. Relabel tips with common names and plot ---
-  nj_plot <- nj_final
-  nj_plot$tip.label <- unname(name_map[nj_plot$tip.label])
-  
-  upgma_plot <- upgma_tree
-  upgma_plot$labels <- unname(name_map[upgma_plot$labels])
+  nj_pdf <- nj_final
+  nj_pdf$tip.label <- unname(name_map[nj_pdf$tip.label])
+  upgma_pdf <- upgma_tree
+  upgma_pdf$labels <- unname(name_map[upgma_pdf$labels])
   
   graphics.off()
-  pdf(file.path("singleton_analysis",
+  pdf(file.path(output_dir,
                 paste0("compartment_nj_upgma_trees_", tissue, ".pdf")),
       width = 12, height = 5)
   par(mfrow = c(1, 2), mar = c(4, 2, 3, 6))
   
   if (use_rooting) {
-    plot(nj_plot, main = paste0("Rooted NJ (outgroup: Pike + Mudminnow) - ", tissue),
-         cex = 0.9, label.offset = 0.01, y.lim = c(-1, Ntip(nj_plot)), font = 2)
+    plot(nj_pdf, main = paste0("Rooted NJ (outgroup: Pike + Mudminnow) - ", tissue),
+         cex = 0.9, label.offset = 0.01, y.lim = c(-1, Ntip(nj_pdf)), font = 2)
     nodelabels(support, frame = "none", adj = c(0.5, -0.8), cex = 0.8, font = 2)
     add.scale.bar(x = 0, y = -0.5, cex = 0.8)
   } else {
-    plot(nj_plot, type = "unrooted", main = paste0("Unrooted NJ - ", tissue),
+    plot(nj_pdf, type = "unrooted", main = paste0("Unrooted NJ - ", tissue),
          cex = 0.9, font = 2, no.margin = FALSE)
     nodelabels(support, frame = "none", cex = 0.8, font = 2)
     add.scale.bar(cex = 0.8)
@@ -274,16 +271,62 @@ run_tissue_trees <- function(tissue, B = 1000) {
   mtext(sprintf("Node labels: bootstrap support (out of %d replicates)", B),
         side = 1, line = 2.5, cex = 0.8)
   
-  plot(upgma_plot, main = paste0("UPGMA (A/B compartment) - ", tissue),
+  plot(upgma_pdf, main = paste0("UPGMA (A/B compartment) - ", tissue),
        xlab = "", sub = "", ylab = "1 - % conserved", cex = 0.9)
   
   par(mfrow = c(1, 1))
   dev.off()
   
+  nj_gg <- nj_final
+  nj_gg$tip.label <- unname(short_lab[nj_gg$tip.label])
+  nj_gg$node.label <- as.character(support)
+  
+  if (use_rooting) {
+    tree_plot <- ggtree(nj_gg, linewidth = 0.6) +
+      geom_tiplab(fontface = "bold", size = 5, offsett = 0.003) +
+      geom_nodelab(size = 4.2, fontface = "bold", hjust = 1.15, vjust = -0.4) +
+      geom_treescale(fontsize = 4.2, linesize = 0.5) +
+      hexpand(0.4, direction = 1) +    
+      hexpand(0.15, direction = -1) +  
+      labs(title = "Rooted NJ")
+  } else {
+    tree_plot <- ggtree(nj_gg, layout = "unrooted", linewidth = 0.6) +
+      geom_tiplab(fontface = "bold", size = 5) +
+      geom_nodelab(size = 4.2, fontface = "bold", vjust = -0.5) +
+      geom_treescale(fontsize = 4.2, linesize = 0.5) +
+      labs(title = "Unrooted NJ (outgroups not monophyletic)")
+  }
+  tree_plot <- tree_plot +
+    coord_cartesian(clip = "off") +
+    theme(plot.title = element_text(face = "bold", size = 15))
+  
   invisible(list(dist = compartment_dist, nj = nj_final, upgma = upgma_tree,
-                 support = support, rooted = use_rooting))
+                 support = support, rooted = use_rooting, tree_plot = tree_plot))
 }
 
-tissue_levels <- c("liver", "brain", "gill")
 tree_results <- set_names(tissue_levels) |> map(run_tissue_trees)
 
+# combined figure
+panel_tags <- set_names(LETTERS[seq_along(panel_order)], panel_order)
+
+heatmaps <- map(panel_order, function(t){
+  results[[t]]$plot +
+    labs(title = str_to_title(t), subtitle = "Pairwise % identical compartment call",
+         tag = panel_tags[[t]]) +
+    theme(plot.title = element_text(face ="bold", size = 20),
+          plot.subtitle = element_text(size = 15),
+          plot.tag = element_text(face ="bold", size = 26))
+})
+
+trees <- map(panel_order, ~tree_results[[.x]]$tree_plot)
+
+combined <- wrap_plots(heatmaps, nrow = 1) /
+  wrap_plots(trees, nrow = 1) +
+  plot_layout(heights = c(1, 0.75), guides = "collect") +
+  plot_annotation(title = "Singleton ortholog A/B compartment conservation",
+                  theme = theme(plot.title = element_text(face = "bold", size = 22)))
+
+print(combined)
+ggsave(file.path(output_dir, "singleton_compartment_conservation_combined.pdf"),
+       combined, width = 19, height = 10, dpi = 300, bg = "white")
+       
