@@ -1,26 +1,37 @@
 library(tidyverse)
 library(ape)
+library(ggtree)
+library(patchwork)
+library(ggplot2)
 
-species_list <- c("Ssal", "Salp", "Omyk", "Eluc", "Upyg")
+species_list <- c("Salp", "Omyk","Ssal", "Tthy", "Eluc", "Upyg")
 outgroup     <- c("Eluc", "Upyg")
-
-spc_levels    <- c("Tthy", "Salp", "Ssal", "Omyk")
+spc_levels    <-c("Salp", "Omyk", "Ssal", "Tthy")
 
 species_names <- tribble(
-  ~spc, ~common_name, ~scientific, 
-  "Ssal", "Atlantic Salmon", "Salmo salar",
-  "Salp", "Artic Char", "Salvelinus_alpinus",
-  "Omyk", "Rainbow Trout", "Oncorhynchus mykiss",
-  "Tthy", "European Grayling", "Thymallus thymallus", 
-  "Eluc", "Northern Pike", "Esox lucius",
-  "Upyg", "Eastern Mudminnow", "Umbra pygmaea"
+  ~spc, ~common_name, ~short, ~scientific, 
+  "Ssal", "Atlantic Salmon", "Salmon","Salmo salar",
+  "Salp", "Artic Charr", "Charr","Salvelinus alpinus",
+  "Omyk", "Rainbow Trout", "Trout","Oncorhynchus mykiss",
+  "Tthy", "European Grayling","Grayling", "Thymallus thymallus", 
+  "Eluc", "Northern Pike","Pike", "Esox lucius",
+  "Upyg", "Eastern Mudminnow", "Mudminnow","Umbra pygmaea"
 )
 
-output_dir <- "singleton_analysis"
+output_dir <- "singleton_analysis_final"
 dir.create(output_dir, showWarnings = FALSE)
 
 comp_dir      <- "genes_assigned_compartment_zscore"
-tissue_levels <- c("liver", "brain", "gill")
+tissue_levels <- c("brain", "liver", "gill")
+panel_order <- c("brain", "liver", "gill")
+
+short_lab <- setNames(species_names$short, species_names$spc)
+tip_labels <- short_lab
+
+tree_title <- "E1zscore-based NJ tree"
+
+keep_cols <- c("Orthogroup", "HOG", "gene_id", "Type", "E1", "compartment", "E1_z")
+
 
 # Reading input files and filter to only 1to1 singletons
 
@@ -36,8 +47,11 @@ make_E1_z_wide <- function(tissue) {
           paste(names(files), collapse = ", "), ")")
   
   ortho_data <- map_dfr(files,
-                        ~ read_tsv(.x, col_types = cols(.default = col_character())),
+                        ~ read_tsv(.x, 
+                                   col_select = all_of(keep_cols),
+                                   col_types = cols(.default = col_character())),
                         .id = "spc") |>
+    select(Orthogroup, HOG, spc, gene_id, Type, compartment, E1_z) |> 
     mutate(E1_z = as.numeric(E1_z))
   
   singletons <- ortho_data |>
@@ -77,6 +91,12 @@ make_E1_z_wide <- function(tissue) {
 res <- set_names(tissue_levels) |> map(make_E1_z_wide)
 
 E1_z_wide_list <- map(res, "E1_z_wide")   # E1_z_wide_list$gill etc.
+E1_z_cov <- imap_dfr(E1_z_wide_list, ~ .x |>
+                       summarise(across(-Orthogroup, ~ sum(!is.na(.)))) |>
+                       pivot_longer(everything(), names_to = "spc", values_to = "n_with_E1_z") |>
+                       mutate(tissue = .y)) |>
+  pivot_wider(names_from = tissue, values_from = n_with_E1_z, names_prefix = "E1_z_")
+E1_z_cov
 
 singleton_counts <- map_dfr(res, "counts") |>
   mutate(tissue = factor(tissue, levels = tissue_levels)) |>
@@ -88,7 +108,7 @@ write_tsv(singleton_counts, file.path(output_dir, "E1_z_singleton_1to1_counts.ts
 
 # Pairwise correlation and Spearman heatmap, per tissue
 
-species_order_all <- c("Upyg", "Eluc", "Tthy", "Omyk", "Salp", "Ssal")
+species_order_all <- c("Upyg", "Eluc", "Tthy",  "Ssal", "Omyk", "Salp")
 
 plot_E1_z_cor <- function(tissue) {
   
@@ -144,16 +164,20 @@ plot_E1_z_cor <- function(tissue) {
   p <- ggplot(heatmap_data, aes(x = species2, y = species1, fill = spearman_rho)) +
     geom_tile(color = "white", linewidth = 0.8) +
     geom_text(aes(label = sprintf("%.2f", spearman_rho)),
-              color = "black", size = 4.2, fontface = "bold", vjust = -0.3) +
+              color = "black", size = 5.2, fontface = "bold", vjust = -0.3) +
     geom_text(aes(label = paste0("n=", n_orthologs)),
-              color = "black", size = 2.8, alpha = 0.85, vjust = 1.6) +
-    scale_fill_gradient2(low = "#3B4CC0", mid = "#DDDDDD", high = "#B40426",
+              color = "black", size = 3.5, alpha = 0.85, vjust = 1.6) +
+    scale_fill_gradient2(low = "#4D8DC9", mid = "#DDDDDD", high = "#DD3300",
                          midpoint = 0.5, limits = c(0, 1),
                          oob = scales::squish, name = "spearman_rho") +
-    labs(title = paste("Singleton ortholog E1_z conservation -", tissue),
+    scale_x_discrete(labels = short_lab) +
+    scale_y_discrete(labels = short_lab) +
+    labs(title = paste("Singleton ortholog E1 z-score conservation -", tissue),
          subtitle = "Pairwise Spearman correlation") +
-    theme_minimal(base_size = 13) +
-    theme(panel.grid = element_blank(), axis.title = element_blank())
+    theme_minimal(base_size = 16) +
+    theme(panel.grid = element_blank(), 
+          axis.title = element_blank(),
+          axis.text = element_text(size = 14, color = "black"))
   
   print(p)
   
@@ -171,10 +195,6 @@ write_tsv(all_pairwise_cor, file.path(output_dir, "E1_z_pairwise_cor_singleton_1
 
 
 # Distance matrix (1 - Spearman rho) and NJ + UPGMA and bootstrap, per tissue
-
-# tip label lookup: "Atlantic Salmon (Ssal)"
-tip_labels <- setNames(paste0(species_names$common_name, " (", species_names$spc, ")"),
-                       species_names$spc)
 
 make_trees <- function(tissue, B = 1000) {
   
@@ -228,7 +248,7 @@ make_trees <- function(tissue, B = 1000) {
   
   build_corr_tree <- function(x) {
     cor_matrix <- cor(t(x), use = "pairwise.complete.obs", method = "spearman")
-    nj(as.dist(1 - cor_matrix))
+    ape::nj(as.dist(1 - cor_matrix))
   }
   
   set.seed(1)
@@ -273,13 +293,46 @@ make_trees <- function(tissue, B = 1000) {
   par(mfrow = c(1, 1))
   dev.off()
   
+  nj_gg <- nj_rooted
+  nj_gg$node.label <- as.character(bootstrap_support)
+  nj_gg$node.label[1] <- ""
+  
+  tree_plot <- ggtree(nj_gg, linewidth = 0.6) +
+    geom_tiplab(fontface = "bold", size = 5, offset = 0.003) +
+    geom_nodelab(size = 4.2, fontface = "bold", hjust = 1.15, vjusr = -0.4) +
+    geom_treescale(fontsize = 4.2, linesize = 0.5) +
+    hexpand( 0.7, direction = 1) +
+    hexpand(0.15, direction = -1) +
+    coord_cartesian(clip = "off") +
+    labs(title = tree_title) +
+    theme(plot.title = element_text(face = "bold", size = 15))
+  
   list(dist = dist_matrix, nj = nj_rooted, upgma = upgma_tree,
-       support = bootstrap_support)
+       support = bootstrap_support, tree_plot = tree_plot)
 }
 
 tree_res <- set_names(tissue_levels) |> map(make_trees)
 
-cat("Saved to", output_dir, "/ for each tissue:\n")
-cat("  E1_z_nj_unrooted_<tissue>.pdf\n")
-cat("  E1_z_upgma_<tissue>.pdf  (rooted NJ with bootstrap + UPGMA)\n")
-cat("  E1_z_dist_matrix_<tissue>.tsv\n")
+panel_tags <- set_names(LETTERS[seq_along(panel_order)], panel_order)
+
+heatmaps <- map(panel_order, function(t) {
+  cor_res[[t]]$plot +
+    labs(title = str_to_title(t), subtitle = "Pairwise Spearman correlation",
+         tag = panel_tags[[t]]) +
+    theme(plot.title = element_text(face = "bold", size = 20),
+          plot.subtitle = element_text(size = 15),
+          plot.tag = element_text(face = "bold", size = 26))
+})
+
+trees <- map(panel_order, ~tree_res[[.x]]$tree_plot)
+
+combined <- patchwork::wrap_plots(heatmaps, nrow = 1) /
+  patchwork::wrap_plots(trees, nrow = 1) +
+  plot_layout(heights = c(1, 0.75), guides = "collect") +
+  plot_annotation(title = "Singleton ortholog E1 z-score conservation",
+                  theme = theme(plot.title = element_text(face = "bold", size = 16)))
+                                    
+print(combined)      
+
+ggsave(file.path(output_dir, "E1_z_singleton_conservation_combined.pdf"),
+       combined, width = 21, height = 10, dpi = 300, bg = "white")
