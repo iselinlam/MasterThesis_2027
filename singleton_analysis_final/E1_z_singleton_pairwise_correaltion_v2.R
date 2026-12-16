@@ -190,15 +190,16 @@ plot_E1_z_cor <- function(tissue) {
     mutate(species1 = factor(species1, levels = species_order),
            species2 = factor(species2, levels = species_order))
   
+  heatmap_data <- heatmap_data |>
+    filter(as.integer(species1) > as.integer(species2))
+  
   p <- ggplot(heatmap_data, aes(x = species2, y = species1, fill = spearman_rho)) +
     geom_tile(color = "white", linewidth = 0.8) +
     geom_text(aes(label = sprintf("%.2f", spearman_rho)),
-              color = "black", size = 5.2, fontface = "bold", vjust = -0.3) +
-    geom_text(aes(label = paste0("n=", n_orthologs)),
-              color = "black", size = 3.5, alpha = 0.85, vjust = 1.6) +
+              color = "black", size = 5.5, fontface = "bold") +
     scale_fill_gradient2(low = "#4D8DC9", mid = "#DDDDDD", high = "#DD3300",
                          midpoint = 0.5, limits = c(0, 1),
-                         oob = scales::squish, name = "Spearman's ρ") +
+                         oob = scales::squish, name = expression("Spearman's" ~ rho)) +
     scale_x_discrete(labels = short_lab) +
     scale_y_discrete(labels = short_lab) +
     labs(title = paste("Singleton ortholog E1 z-score conservation -", tissue),
@@ -346,8 +347,10 @@ tree_res <- set_names(tissue_levels) |> map(make_trees)
 panel_tags <- set_names(LETTERS[seq_along(panel_order)], panel_order)
 
 heatmaps <- map(panel_order, function(t) {
+  n_t <- unique(cor_res[[t]]$cor$n_orthologs)
   cor_res[[t]]$plot +
-    labs(title = str_to_title(t), subtitle = "Pairwise Spearman correlation",
+    labs(title = paste0(str_to_title(t), " (n = ", scales::comma(n_t), ")"), 
+         subtitle = "Pairwise Spearman correlation",
          tag = panel_tags[[t]]) +
     theme(plot.title = element_text(face = "bold", size = 20),
           plot.subtitle = element_text(size = 15),
